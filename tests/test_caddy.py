@@ -3,7 +3,7 @@ import httpx
 import json
 import re
 from pytest_httpx import HTTPXMock
-from harbor.backend.caddy import CaddyBackend
+from harbor.backend.caddy import CaddyBackend, render_route
 from harbor.core.models import Service
 from harbor.core.config import BackendConfig
 
@@ -540,3 +540,46 @@ def test_register_while_caddy_is_down_is_pushed_on_resync(
 
     body = json.loads(httpx_mock.get_requests()[-1].content)
     assert body["@id"] == "ephemeral-svc1"
+
+
+# The upstream's path-absolute redirects get the stripped prefix back.
+
+
+def _location_ops(service):
+    proxy = next(
+        h for h in render_route(service)["handle"] if h["handler"] == "reverse_proxy"
+    )
+    return proxy["headers"].get("response", {}).get("replace", {}).get("Location")
+
+
+def _apply(ops, location):
+    # Caddy applies the replacements in order with Go's regexp, which knows "$1" too
+    import re as _re
+
+    for op in ops:
+        location = _re.sub(
+            op["search_regexp"], op["replace"].replace("$1", r"\1"), location
+        )
+    return location
+
+
+def test_location_gets_the_prefix_back():
+    ops = _location_ops(make_service("svc1"))
+    assert _apply(ops, "/index.html") == "/test/index.html"
+    assert _apply(ops, "/") == "/test/"
+    assert _apply(ops, "/a/b?c=d") == "/test/a/b?c=d"
+
+
+def test_location_already_prefixed_or_absolute_is_kept():
+    ops = _location_ops(make_service("svc1"))
+    assert _apply(ops, "/test/index.html") == "/test/index.html"
+    assert _apply(ops, "/test") == "/test"
+    assert _apply(ops, "//cdn.example/x") == "//cdn.example/x"
+    assert _apply(ops, "https://example.com/x") == "https://example.com/x"
+    assert _apply(ops, "/testing") == "/test/testing"
+
+
+def test_location_left_alone_without_strip_prefix():
+    service = make_service("svc1")
+    service.strip_prefix = False
+    assert _location_ops(service) is None

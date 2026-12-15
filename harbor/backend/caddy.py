@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 import httpx
 import logging
+import re
 import threading
 
 from typing import Optional
@@ -215,6 +216,12 @@ def _render_proxy_route(service: Service) -> dict:
         },
     }
 
+    location_prefix = service.location_prefix()
+    if location_prefix:
+        proxy["headers"]["response"] = {
+            "replace": {"Location": _location_replacements(location_prefix)}
+        }
+
     if service.protocol == "http2":
         proxy["transport"] = {"protocol": "http", "versions": ["h2c"]}
 
@@ -224,6 +231,17 @@ def _render_proxy_route(service: Service) -> dict:
         "match": [{"path": paths}],
         "handle": handlers,
     }
+
+
+def _location_replacements(prefix: str) -> list:
+    # RE2 has no lookahead: put the prefix in front of every path-absolute Location
+    # (not "//host"), then undo it for those that already had it.
+    # "$1", not "${1}": Caddy would take "{1}" for a placeholder.
+    escaped = re.escape(prefix)
+    return [
+        {"search_regexp": r"^/([^/].*)?$", "replace": f"{prefix}/$1"},
+        {"search_regexp": f"^{escaped}({escaped}(/.*)?)$", "replace": "$1"},
+    ]
 
 
 def _render_static_route(service: Service) -> dict:

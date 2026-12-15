@@ -30,6 +30,21 @@ class Service:
     strip_prefix: bool = True
     spa: bool = False  # for "static" services: fall back to index.html
 
+    def location_prefix(self) -> Optional[str]:
+        """
+        The prefix to put in front of the upstream's path-absolute redirects, if any.
+
+        With the prefix stripped, the upstream doesn't know about it: its
+        `Location: /index.html` would send the browser out of the service. Like
+        nginx's `proxy_redirect`, such a Location gets the prefix back. One that
+        already starts with the prefix (an upstream honouring
+        `X-Forwarded-Prefix`) and absolute URLs are left alone.
+        """
+        if self.kind != "proxy" or not self.strip_prefix or not self.prefix:
+            return None
+        prefix = self.prefix.rstrip("/")
+        return prefix or None
+
     def from_dict(data: dict, source: str) -> "Service":
         return Service(
             id=data["id"],

@@ -110,3 +110,28 @@ def test_gateway_static_without_spa_does_not_fall_back(flask_client, tmp_path):
     )
     resp = flask_client.get("/nospa/config/general")
     assert resp.status_code == 404
+
+
+def test_prefixed_location():
+    from harbor.backend.flask_proxy import _prefixed_location
+
+    assert _prefixed_location("/index.html", "/app") == "/app/index.html"
+    assert _prefixed_location("/", "/app") == "/app/"
+    assert _prefixed_location("/app/x", "/app") == "/app/x"
+    assert _prefixed_location("/app", "/app") == "/app"
+    assert _prefixed_location("//cdn/x", "/app") == "//cdn/x"
+    assert _prefixed_location("https://h/x", "/app") == "https://h/x"
+
+
+def test_gateway_prefixes_the_upstream_redirect(flask_client):
+    mock_response = MagicMock()
+    mock_response.content = b""
+    mock_response.status_code = 301
+    mock_response.headers = {"Location": "/index.html"}
+
+    with patch(
+        "harbor.backend.flask_proxy.httpx.Client.request", return_value=mock_response
+    ):
+        resp = flask_client.get("/proxy/")
+    assert resp.status_code == 301
+    assert resp.headers["Location"].endswith("/proxy/index.html")
