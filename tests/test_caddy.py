@@ -3,7 +3,7 @@ import httpx
 import json
 import re
 from pytest_httpx import HTTPXMock
-from harbor.backend.caddy import CaddyBackend
+from harbor.backend.caddy import CaddyBackend, render_route
 from harbor.core.models import Service
 from harbor.core.config import BackendConfig
 
@@ -21,6 +21,21 @@ def make_service(id, kind="proxy", prefix="/test"):
 
 ROUTES_URL = "http://localhost:2019/config/apps/http/servers/srv0/routes"
 CATCH_ALL = {"handle": [{"handler": "file_server"}], "terminal": True}
+REDIRECT_TEST = {
+    "handler": "subroute",
+    "routes": [
+        {
+            "match": [{"path": ["/test"], "method": ["GET", "HEAD"]}],
+            "handle": [
+                {
+                    "handler": "static_response",
+                    "status_code": 308,
+                    "headers": {"Location": ["/test/"]},
+                }
+            ],
+        }
+    ],
+}
 
 
 @pytest.fixture
@@ -49,8 +64,9 @@ def test_register_new_proxy_service(backend, httpx_mock: HTTPXMock):
     body = json.loads(requests[-1].content)
     assert body["@id"] == "ephemeral-svc1"
     assert body["match"][0]["path"] == ["/test*"]
-    assert body["handle"][0]["handler"] == "rewrite"
-    assert body["handle"][1]["handler"] == "reverse_proxy"
+    assert body["handle"][0] == REDIRECT_TEST
+    assert body["handle"][1]["handler"] == "rewrite"
+    assert body["handle"][2]["handler"] == "reverse_proxy"
 
 
 def test_register_existing_proxy_service(backend, httpx_mock: HTTPXMock):
@@ -89,8 +105,8 @@ def test_register_static_service(backend, httpx_mock: HTTPXMock):
 
     requests = httpx_mock.get_requests()
     body = json.loads(requests[-1].content)
-    assert body["handle"][1]["handler"] == "file_server"
-    assert body["handle"][1]["root"] == "/srv/test"
+    assert body["handle"][2]["handler"] == "file_server"
+    assert body["handle"][2]["root"] == "/srv/test"
 
 
 def test_register_static_service_without_spa_has_no_fallback(
@@ -111,7 +127,11 @@ def test_register_static_service_without_spa_has_no_fallback(
     backend.register(service)
 
     body = json.loads(httpx_mock.get_requests()[-1].content)
-    assert [h["handler"] for h in body["handle"]] == ["rewrite", "file_server"]
+    assert [h["handler"] for h in body["handle"]] == [
+        "subroute",
+        "rewrite",
+        "file_server",
+    ]
 
 
 def test_register_static_service_spa(backend, httpx_mock: HTTPXMock):
@@ -132,11 +152,12 @@ def test_register_static_service_spa(backend, httpx_mock: HTTPXMock):
 
     body = json.loads(httpx_mock.get_requests()[-1].content)
     assert [h["handler"] for h in body["handle"]] == [
+        "subroute",
         "rewrite",
         "subroute",
         "file_server",
     ]
-    fallback, cache = body["handle"][1]["routes"]
+    fallback, cache = body["handle"][2]["routes"]
     assert fallback["match"] == [
         {
             "not": [
@@ -294,7 +315,7 @@ def test_register_proxy_service_http2(backend, httpx_mock: HTTPXMock):
     backend.register(service)
 
     body = json.loads(httpx_mock.get_requests()[-1].content)
-    proxy = body["handle"][1]
+    proxy = body["handle"][2]
     assert proxy["handler"] == "reverse_proxy"
     assert proxy["transport"]["versions"] == ["h2c"]
 
@@ -540,3 +561,46 @@ def test_register_while_caddy_is_down_is_pushed_on_resync(
 
     body = json.loads(httpx_mock.get_requests()[-1].content)
     assert body["@id"] == "ephemeral-svc1"
+
+
+# A GET on the bare prefix is redirected to the prefix with a slash, so the
+# page's relative links resolve under the prefix (#10).
+
+
+def _handlers(service):
+    return [h["handler"] for h in render_route(service)["handle"]]
+
+
+def test_bare_prefix_is_redirected_for_a_public_proxy():
+    route = render_route(make_service("svc1"))
+    assert route["handle"][0] == REDIRECT_TEST
+    assert route["match"] == [{"path": ["/test*"]}]
+
+
+def test_bare_prefix_is_redirected_for_a_static_route():
+    assert render_route(make_service("svc1", kind="static"))["handle"][0] == (
+        REDIRECT_TEST
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"public": False},
+        {"strip_prefix": False},
+        {"public_paths": ["/catalog*"]},
+        {"prefix": "/test/"},
+        {"prefix": "/"},
+    ],
+)
+def test_bare_prefix_is_left_alone(changes):
+    service = make_service("svc1")
+    for key, value in changes.items():
+        setattr(service, key, value)
+    assert "static_response" not in json.dumps(render_route(service))
+
+
+def test_static_route_without_public_is_not_redirected():
+    service = make_service("svc1", kind="static")
+    service.public = False
+    assert _handlers(service) == ["rewrite", "file_server"]

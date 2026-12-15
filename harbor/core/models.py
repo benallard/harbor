@@ -30,6 +30,24 @@ class Service:
     strip_prefix: bool = True
     spa: bool = False  # for "static" services: fall back to index.html
 
+    def redirects_bare_prefix(self) -> bool:
+        """
+        Whether a GET on the bare prefix is redirected to the prefix with a slash.
+
+        With the prefix stripped, `/app` reaches the same page as `/app/`, but the
+        browser resolves the page's relative links (`style.css`, `api/`) against
+        `/` instead of `/app/`. Only for the services a browser opens: public,
+        static or with the prefix stripped, not restricted to some paths. Never
+        for an API forwarded as-is (`strip_prefix: false`).
+        """
+        if self.kind not in ("proxy", "static"):
+            return False
+        if not self.public or not self.prefix or self.prefix.endswith("/"):
+            return False
+        if self.kind == "static":
+            return True
+        return self.strip_prefix and not self.public_paths
+
     def from_dict(data: dict, source: str) -> "Service":
         return Service(
             id=data["id"],

@@ -110,3 +110,35 @@ def test_gateway_static_without_spa_does_not_fall_back(flask_client, tmp_path):
     )
     resp = flask_client.get("/nospa/config/general")
     assert resp.status_code == 404
+
+
+def _register(flask_client, tmp_path, **fields):
+    (tmp_path / "index.html").write_text("<a href='style.css'>")
+    flask_client.post(
+        "/services",
+        json={
+            "id": "app",
+            "prefix": "/app",
+            "kind": "static",
+            "directory": str(tmp_path),
+            "ttl": 60,
+            **fields,
+        },
+    )
+
+
+def test_gateway_redirects_the_bare_prefix(flask_client, tmp_path):
+    _register(flask_client, tmp_path)
+    resp = flask_client.get("/app")
+    assert resp.status_code == 308
+    assert resp.headers["Location"].endswith("/app/")
+
+
+def test_gateway_does_not_redirect_a_post(flask_client, tmp_path):
+    _register(flask_client, tmp_path)
+    assert flask_client.post("/app").status_code != 308
+
+
+def test_gateway_does_not_redirect_a_hidden_service(flask_client, tmp_path):
+    _register(flask_client, tmp_path, public=False)
+    assert flask_client.get("/app").status_code != 308

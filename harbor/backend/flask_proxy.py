@@ -3,7 +3,7 @@ import os
 
 import httpx
 
-from flask import request, Response, send_from_directory, abort
+from flask import request, Response, send_from_directory, abort, redirect
 from werkzeug.security import safe_join
 
 from .base import ProxyBackend
@@ -59,6 +59,13 @@ class FlaskProxyBackend(ProxyBackend):
 
             if not service:
                 abort(404)
+
+            if (
+                full_path == service.prefix
+                and request.method in ("GET", "HEAD")
+                and service.redirects_bare_prefix()
+            ):
+                return redirect(f"{service.prefix}/", code=308)
 
             if service.kind == "proxy":
                 return self._proxy(service, subpath)

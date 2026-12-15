@@ -58,6 +58,15 @@ icon: /assets/grafana.png
 | `protocol` | no | Upstream protocol — `http2` for gRPC services (default: HTTP/1.1) |
 | `strip_prefix` | no | Whether to strip the path prefix before forwarding (default: `true`) |
 
+### The bare prefix
+
+A browser resolves a page's relative links against the URL it opened.
+On `/grafana`, a link to `style.css` points at `/style.css`, outside the service; on `/grafana/` it stays under the prefix.
+So a `GET` or `HEAD` on the bare prefix is redirected (`308`) to the prefix with a slash, for the routes a browser opens:
+public ones, static or with the prefix stripped, and without `public_paths`.
+Other methods, hidden routes and APIs forwarded as-is (`strip_prefix: false`) are left alone, as is a prefix ending in `/`.
+The query string is not carried over.
+
 ### Restricting public paths
 
 Use `public_paths` to only expose specific sub-paths of a service.
