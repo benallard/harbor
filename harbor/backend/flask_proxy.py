@@ -111,6 +111,19 @@ class FlaskProxyBackend(ProxyBackend):
         headers = [
             (k, v) for k, v in resp.headers.items() if k.lower() not in excluded_resp
         ]
+        location_prefix = service.location_prefix()
+        if location_prefix:
+            headers = [
+                (
+                    k,
+                    (
+                        _prefixed_location(v, location_prefix)
+                        if k.lower() == "location"
+                        else v
+                    ),
+                )
+                for k, v in headers
+            ]
 
         return Response(resp.content, resp.status_code, headers)
 
@@ -121,6 +134,14 @@ class FlaskProxyBackend(ProxyBackend):
     @property
     def listener_url(self) -> str:
         return f"127.0.0.1:{self.config.listener_port}"
+
+
+def _prefixed_location(location, prefix):
+    if not location.startswith("/") or location.startswith("//"):
+        return location
+    if location == prefix or location.startswith(prefix + "/"):
+        return location
+    return prefix + location
 
 
 def _spa_fallback(directory, subpath):

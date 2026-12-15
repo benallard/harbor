@@ -58,6 +58,13 @@ icon: /assets/grafana.png
 | `protocol` | no | Upstream protocol — `http2` for gRPC services (default: HTTP/1.1) |
 | `strip_prefix` | no | Whether to strip the path prefix before forwarding (default: `true`) |
 
+### Redirects of the upstream
+
+With the prefix stripped, the upstream doesn't know about it, so a redirect to `Location: /index.html` would send the browser out of the service.
+Like nginx's `proxy_redirect`, a path-absolute `Location` of the upstream gets the prefix back (`/index.html` → `/grafana/index.html`).
+Absolute URLs, scheme-relative ones (`//host/x`) and a `Location` already starting with the prefix (an upstream honouring `X-Forwarded-Prefix`) are left alone.
+Nothing is rewritten with `strip_prefix: false`.
+
 ### Restricting public paths
 
 Use `public_paths` to only expose specific sub-paths of a service.
