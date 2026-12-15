@@ -179,10 +179,33 @@ def _specificity(route: dict) -> int:
 
 def render_route(service: Service) -> Optional[dict]:
     if service.kind == "proxy":
-        return _render_proxy_route(service)
+        route = _render_proxy_route(service)
     elif service.kind == "static":
-        return _render_static_route(service)
-    return None
+        route = _render_static_route(service)
+    else:
+        return None
+    if service.redirects_bare_prefix():
+        route["handle"].insert(0, _render_trailing_slash_redirect(service))
+    return route
+
+
+def _render_trailing_slash_redirect(service: Service) -> dict:
+    # static_response ends the chain; any other request goes on to the next handlers.
+    return {
+        "handler": "subroute",
+        "routes": [
+            {
+                "match": [{"path": [service.prefix], "method": ["GET", "HEAD"]}],
+                "handle": [
+                    {
+                        "handler": "static_response",
+                        "status_code": 308,
+                        "headers": {"Location": [f"{service.prefix}/"]},
+                    }
+                ],
+            }
+        ],
+    }
 
 
 def _render_proxy_route(service: Service) -> dict:
